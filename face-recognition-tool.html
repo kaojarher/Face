@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>臉部辨識工具</title>
+<style>
+:root {
+  --bg: #E9EEF2;
+  --surface: #FFFFFF;
+  --ink: #16202A;
+  --muted: #566474;
+  --line: #CBD5DE;
+  --accent: #0A6C8F;
+  --on-accent: #FFFFFF;
+  --ok: #12805C;
+  --bad: #C2382F;
+  --stage: #0E1620;
+  --radius: 10px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1318;
+    --surface: #161D25;
+    --ink: #E6EDF3;
+    --muted: #93A1AF;
+    --line: #2A3541;
+    --accent: #4DB6D9;
+    --on-accent: #06222D;
+    --ok: #3CC795;
+    --bad: #F0675E;
+    --stage: #070B10;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.app { max-width: 1180px; margin: 0 auto; padding: 20px 16px 32px; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0; letter-spacing: 0.02em; }
+h2 { font-size: 1rem; margin: 0 0 8px; }
+.status { display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--muted); }
+.status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.status[data-state="ready"]::before { background: var(--ok); }
+.status[data-state="error"]::before { background: var(--bad); }
+.status[data-state="busy"]::before { background: var(--accent); }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+button, .btn {
+  font: inherit; font-weight: 600; cursor: pointer;
+  padding: 9px 16px; min-height: 42px;
+  border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.stage {
+  background: var(--stage);
+  border-radius: var(--radius);
+  min-height: 300px;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative;
+}
+.frame { position: relative; display: none; max-width: 100%; line-height: 0; }
+.frame.on { display: block; }
+.frame video, .frame img { display: block; max-width: 100%; max-height: 78vh; width: auto; height: auto; }
+.frame video.mirror { transform: scaleX(-1); }
+.frame img { display: none; }
+.frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.empty { color: #9FB0BF; text-align: center; padding: 32px 20px; max-width: 34ch; }
+.empty strong { display: block; color: #E6EDF3; font-size: 1.1rem; margin-bottom: 6px; }
+.hint { color: var(--muted); font-size: 0.875rem; margin: 8px 2px 0; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.panel { background: var(--surface); border-radius: var(--radius); border: 1px solid var(--line); }
+.panel section { padding: 16px; }
+.panel section + section { border-top: 1px solid var(--line); }
+ul.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.row { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: start; }
+.row .mark { width: 10px; height: 10px; margin-top: 7px; border-radius: 2px; background: var(--accent); }
+.row.known .mark { background: var(--ok); }
+.row.unknown .mark { background: var(--bad); }
+.row .name { font-weight: 700; }
+.row .meta { color: var(--muted); font-size: 0.875rem; }
+.row button { min-height: 34px; padding: 4px 10px; font-size: 0.875rem; }
+.note { color: var(--muted); margin: 0; font-size: 0.9rem; }
+.field { display: flex; gap: 8px; margin-bottom: 8px; }
+input[type="text"] {
+  flex: 1; min-width: 0; font: inherit; padding: 9px 12px; min-height: 42px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink);
+}
+.setting { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.setting label { cursor: pointer; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.range-head { display: flex; justify-content: space-between; }
+.toast {
+  position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); background: var(--ink); color: var(--bg);
+  padding: 10px 16px; border-radius: 8px; max-width: 92vw; font-size: 0.9rem;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s;
+}
+.toast.show { opacity: 1; }
+footer { margin-top: 20px; color: var(--muted); font-size: 0.85rem; max-width: 80ch; }
+
+@media (max-width: 880px) {
+  .layout { grid-template-columns: 1fr; }
+  h1 { font-size: 1.3rem; }
+  .toolbar button { flex: 1 1 calc(50% - 8px); }
+}
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>臉部辨識工具</h1>
+    <div class="status" id="status" data-state="busy" role="status" aria-live="polite">正在載入模型…</div>
+  </header>
+
+  <div class="layout">
+    <main>
+      <div class="toolbar">
+        <button class="primary" id="btnCam" disabled>開啟鏡頭</button>
+        <button id="btnUpload" disabled>上傳照片</button>
+        <button id="btnFlip" disabled>切換前後鏡頭</button>
+        <button id="btnStop" disabled>停止</button>
+        <input type="file" id="file" accept="image/*" hidden>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="empty" id="empty">
+          <strong>還沒有影像</strong>
+          開啟鏡頭或上傳一張照片，工具會標出人臉並嘗試辨識已註冊的人。
+        </div>
+        <div class="frame" id="frame">
+          <video id="video" playsinline muted></video>
+          <img id="img" alt="已上傳的照片">
+          <canvas id="canvas" aria-label="人臉偵測結果"></canvas>
+        </div>
+      </div>
+      <div class="hint">
+        <span>點選畫面中的人臉，可指定要註冊的對象。</span>
+        <span id="fps"></span>
+      </div>
+    </main>
+
+    <aside class="panel">
+      <section aria-labelledby="h-results">
+        <h2 id="h-results">偵測結果</h2>
+        <ul class="rows" id="results"></ul>
+      </section>
+
+      <section aria-labelledby="h-reg">
+        <h2 id="h-reg">註冊人臉</h2>
+        <div class="field">
+          <input type="text" id="name" placeholder="輸入姓名" maxlength="30" autocomplete="off" aria-label="姓名">
+          <button class="primary" id="btnReg" disabled>註冊</button>
+        </div>
+        <p class="note">對同一個姓名多註冊幾次（不同角度、光線），辨識會更穩定，每人最多保留 5 張樣本。</p>
+      </section>
+
+      <section aria-labelledby="h-people">
+        <h2 id="h-people">已註冊（<span id="count">0</span>）</h2>
+        <ul class="rows" id="people"></ul>
+        <p class="note" id="peopleEmpty">尚未註冊任何人。</p>
+        <div style="margin-top:10px"><button id="btnClear" disabled>清除全部</button></div>
+      </section>
+
+      <section aria-labelledby="h-set">
+        <h2 id="h-set">設定</h2>
+        <div class="range-head"><label for="thr">辨識嚴格度（距離門檻）</label><span id="thrVal">0.55</span></div>
+        <input type="range" id="thr" min="0.35" max="0.75" step="0.01" value="0.55">
+        <p class="note">數值越小越嚴格，較不容易認錯人，但也較容易判成「未知」。</p>
+        <div class="setting"><input type="checkbox" id="optLm" checked><label for="optLm">顯示 68 個臉部特徵點</label></div>
+        <div class="setting"><input type="checkbox" id="optExpr" checked><label for="optExpr">估計表情</label></div>
+        <div class="setting"><input type="checkbox" id="optAg" checked><label for="optAg">估計年齡與性別</label></div>
+      </section>
+    </aside>
+  </div>
+
+  <footer>
+    影像只在你的瀏覽器內處理，不會上傳。註冊資料保存在此瀏覽器的 localStorage，可隨時刪除。年齡、性別與表情都是模型的粗略估計，辨識結果僅供參考，請勿用於身分驗證或安全用途。
+  </footer>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<script>
+(function () {
+  "use strict";
+  var MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model/";
+  var STORE_KEY = "face-tool:people:v1";
+  var MAX_SAMPLES = 5;
+  var EXPR_ZH = { neutral: "中性", happy: "開心", sad: "難過", angry: "生氣", fearful: "害怕", disgusted: "厭惡", surprised: "驚訝" };
+  var COLOR = { known: "#3CC795", unknown: "#F0675E", plain: "#4DB6D9" };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var el = {
+    status: $("status"), btnCam: $("btnCam"), btnUpload: $("btnUpload"), btnFlip: $("btnFlip"), btnStop: $("btnStop"),
+    file: $("file"), stage: $("stage"), empty: $("empty"), frame: $("frame"), video: $("video"), img: $("img"),
+    canvas: $("canvas"), fps: $("fps"), results: $("results"), name: $("name"), btnReg: $("btnReg"),
+    people: $("people"), peopleEmpty: $("peopleEmpty"), count: $("count"), btnClear: $("btnClear"),
+    thr: $("thr"), thrVal: $("thrVal"), optLm: $("optLm"), optExpr: $("optExpr"), optAg: $("optAg"), toast: $("toast")
+  };
+  var ctx = el.canvas.getContext("2d");
+
+  var state = {
+    ready: false, mode: "idle", facing: "user", stream: null,
+    results: [], people: {}, matcher: null, threshold: 0.55,
+    selected: null, lastPanel: 0, fpsEma: 0
+  };
+
+  /* ---------- helpers ---------- */
+  var toastTimer;
+  function toast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.classList.remove("show"); }, 2800);
+  }
+  function setStatus(text, st) { el.status.textContent = text; el.status.dataset.state = st; }
+  function isMirror() { return state.mode === "camera" && state.facing === "user"; }
+
+  /* ---------- storage ---------- */
+  function loadPeople() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+      Object.keys(raw).forEach(function (n) {
+        var arr = Array.isArray(raw[n]) ? raw[n].filter(function (d) { return Array.isArray(d) && d.length === 128; }) : [];
+        if (arr.length) state.people[n] = arr.slice(-MAX_SAMPLES);
+      });
+    } catch (e) { state.people = {}; }
+  }
+  function savePeople() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state.people)); }
+    catch (e) { toast("無法儲存註冊資料，瀏覽器可能封鎖了本機儲存空間。"); }
+  }
+  function buildMatcher() {
+    var names = Object.keys(state.people);
+    if (!names.length) { state.matcher = null; return; }
+    state.matcher = new faceapi.FaceMatcher(names.map(function (n) {
+      return new faceapi.LabeledFaceDescriptors(n, state.people[n].map(function (a) { return new Float32Array(a); }));
+    }), state.threshold);
+  }
+  function applyMatches() {
+    state.results.forEach(function (r) {
+      if (!state.matcher) { r.match = null; return; }
+      var m = state.matcher.findBestMatch(r.descriptor);
+      r.match = { label: m.label === "unknown" ? null : m.label, distance: m.distance };
+    });
+  }
+
+  /* ---------- detection ---------- */
+  function detect(source, isImage) {
+    var opts = new faceapi.TinyFaceDetectorOptions({ inputSize: isImage ? 608 : 320, scoreThreshold: isImage ? 0.4 : 0.5 });
+    var task = faceapi.detectAllFaces(source, opts).withFaceLandmarks();
+    if (el.optExpr.checked) task = task.withFaceExpressions();
+    if (el.optAg.checked) task = task.withAgeAndGender();
+    return task.withFaceDescriptors();
+  }
+  function faceCenter(r) { var b = r.detection.box; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }
+
+  function trackSelection() {
+    if (!state.selected || !state.results.length) { return -1; }
+    var best = -1, bd = Infinity;
+    state.results.forEach(function (r, i) {
+      var c = faceCenter(r), d = Math.hypot(c.x - state.selected.x, c.y - state.selected.y);
+      if (d < bd && d < Math.max(r.detection.box.width, r.detection.box.height)) { bd = d; best = i; }
+    });
+    if (best >= 0) state.selected = faceCenter(state.results[best]);
+    return best;
+  }
+
+  /* ---------- drawing ---------- */
+  function brackets(x, y, w, h, l) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + l); ctx.lineTo(x, y); ctx.lineTo(x + l, y);
+    ctx.moveTo(x + w - l, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + l);
+    ctx.moveTo(x + w, y + h - l); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - l, y + h);
+    ctx.moveTo(x + l, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - l);
+    ctx.stroke();
+  }
+  function describe(r, i) {
+    var title = state.matcher ? (r.match && r.match.label ? r.match.label : "未知") : "人臉 " + (i + 1);
+    var parts = [];
+    if (r.expressions && el.optExpr.checked) {
+      var top = r.expressions.asSortedArray()[0];
+      parts.push(EXPR_ZH[top.expression] || top.expression);
+    }
+    if (typeof r.age === "number" && el.optAg.checked) {
+      parts.push("約 " + Math.round(r.age) + " 歲");
+      parts.push(r.gender === "male" ? "男性" : "女性");
+    }
+    return { title: title, info: parts.join("　") };
+  }
+  function render() {
+    var W = el.canvas.width, H = el.canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    if (!W || !el.canvas.clientWidth) return;
+    var s = Math.max(1, W / el.canvas.clientWidth), mirror = isMirror();
+    var selIdx = trackSelection();
+    var fs = 14 * s, pad = 5 * s;
+    ctx.textBaseline = "top";
+    ctx.lineJoin = "round";
+
+    state.results.forEach(function (r, i) {
+      var b = r.detection.box;
+      var x = mirror ? W - b.x - b.width : b.x, y = b.y, w = b.width, h = b.height;
+      var color = !state.matcher ? COLOR.plain : (r.match && r.match.label ? COLOR.known : COLOR.unknown);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = (i === selIdx ? 4 : 2.4) * s;
+      brackets(x, y, w, h, Math.min(w, h) * 0.22);
+
+      if (el.optLm.checked) {
+        ctx.fillStyle = color;
+        r.landmarks.positions.forEach(function (p) {
+          var px = mirror ? W - p.x : p.x;
+          ctx.beginPath(); ctx.arc(px, p.y, 1.6 * s, 0, Math.PI * 2); ctx.fill();
+        });
+      }
+
+      var d = describe(r, i);
+      ctx.font = "600 " + fs + "px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+      var tw = ctx.measureText(d.title).width;
+      var lh = fs + pad * 2, ly = y - lh - 3 * s;
+      if (ly < 0) ly = y + 3 * s;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, ly, tw + pad * 2, lh);
+      ctx.fillStyle = "#06110C";
+      ctx.fillText(d.title, x + pad, ly + pad);
+
+      if (d.info) {
+        ctx.font = "500 " + (fs * 0.9) + "px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+        var iw = ctx.measureText(d.info).width, iy = y + h + 3 * s;
+        if (iy + lh > H) iy = Math.max(0, y + h - lh - 3 * s);
+        ctx.fillStyle = "rgba(7,11,16,0.78)";
+        ctx.fillRect(x, iy, iw + pad * 2, lh);
+        ctx.fillStyle = "#E6EDF3";
+        ctx.fillText(d.info, x + pad, iy + pad);
+      }
+    });
+  }
+
+  /* ---------- panel ---------- */
+  function li(cls, children) {
+    var node = document.createElement("li");
+    node.className = "row " + cls;
+    children.forEach(function (c) { node.appendChild(c); });
+    return node;
+  }
+  function div(cls, text) { var d = document.createElement("div"); d.className = cls; if (text !== undefined) d.textContent = text; return d; }
+
+  function renderResults() {
+    el.results.replaceChildren();
+    if (state.mode === "idle") {
+      var p0 = document.createElement("li"); p0.className = "note"; p0.textContent = "開啟鏡頭或上傳照片後，結果會顯示在這裡。";
+      el.results.appendChild(p0); return;
+    }
+    if (!state.results.length) {
+      var p1 = document.createElement("li"); p1.className = "note"; p1.textContent = "沒有偵測到人臉。請讓臉部正對鏡頭，並確保光線充足。";
+      el.results.appendChild(p1); return;
+    }
+    state.results.forEach(function (r, i) {
+      var d = describe(r, i);
+      var cls = !state.matcher ? "" : (r.match && r.match.label ? "known" : "unknown");
+      var meta = [];
+      if (r.match) meta.push("距離 " + r.match.distance.toFixed(2));
+      if (d.info) meta.push(d.info);
+      var body = document.createElement("div");
+      body.appendChild(div("name", d.title));
+      body.appendChild(div("meta", meta.join("　")));
+      el.results.appendChild(li(cls, [div("mark"), body, document.createTextNode("")]));
+    });
+  }
+  function renderPeople() {
+    var names = Object.keys(state.people);
+    el.people.replaceChildren();
+    el.count.textContent = names.length;
+    el.peopleEmpty.style.display = names.length ? "none" : "";
+    el.btnClear.disabled = !names.length;
+    names.forEach(function (n) {
+      var body = document.createElement("div");
+      body.appendChild(div("name", n));
+      body.appendChild(div("meta", state.people[n].length + " 張樣本"));
+      var del = document.createElement("button");
+      del.textContent = "刪除";
+      del.setAttribute("aria-label", "刪除 " + n);
+      del.addEventListener("click", function () {
+        delete state.people[n]; savePeople(); buildMatcher(); applyMatches(); renderPeople(); renderResults(); render();
+      });
+      el.people.appendChild(li("known", [div("mark"), body, del]));
+    });
+  }
+
+  /* ---------- camera / image ---------- */
+  function showMedia(kind) {
+    el.empty.style.display = kind === "idle" ? "" : "none";
+    el.frame.classList.toggle("on", kind !== "idle");
+    el.video.style.display = kind === "camera" ? "block" : "none";
+    el.img.style.display = kind === "image" ? "block" : "none";
+    el.video.classList.toggle("mirror", isMirror());
+  }
+  function syncButtons() {
+    var r = state.ready;
+    el.btnCam.disabled = !r; el.btnUpload.disabled = !r;
+    el.btnFlip.disabled = !r;
+    el.btnStop.disabled = state.mode === "idle";
+    el.btnReg.disabled = !r;
+    el.btnCam.textContent = state.mode === "camera" ? "重新開啟鏡頭" : "開啟鏡頭";
+  }
+  function stopStream() {
+    if (state.stream) { state.stream.getTracks().forEach(function (t) { t.stop(); }); state.stream = null; }
+    el.video.srcObject = null;
+  }
+  function reset() {
+    stopStream();
+    state.mode = "idle"; state.results = []; state.selected = null;
+    ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
+    el.fps.textContent = "";
+    showMedia("idle"); syncButtons(); renderResults();
+    if (state.ready) setStatus("模型已就緒", "ready");
+  }
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("此瀏覽器或連線方式不支援鏡頭（需要 HTTPS 或 localhost）。"); return;
+    }
+    stopStream();
+    try {
+      state.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+      });
+    } catch (e) {
+      var msg = e && e.name === "NotAllowedError" ? "鏡頭權限被拒絕，請在瀏覽器網址列允許存取。"
+        : e && e.name === "NotFoundError" ? "找不到可用的鏡頭。" : "無法開啟鏡頭：" + (e && e.message ? e.message : "未知錯誤");
+      toast(msg); reset(); return;
+    }
+    state.mode = "camera"; state.results = []; state.selected = null;
+    el.video.srcObject = state.stream;
+    showMedia("camera");
+    try { await el.video.play(); } catch (e) { /* autoplay handled by muted + playsinline */ }
+    el.canvas.width = el.video.videoWidth || 640;
+    el.canvas.height = el.video.videoHeight || 480;
+    syncButtons(); setStatus("鏡頭偵測中", "busy");
+    loop();
+  }
+  async function loop() {
+    var last = performance.now(), busy = false;
+    var run = async function () {
+      if (state.mode !== "camera") return;
+      if (!busy && el.video.readyState >= 2) {
+        busy = true;
+        try {
+          if (el.canvas.width !== el.video.videoWidth && el.video.videoWidth) {
+            el.canvas.width = el.video.videoWidth; el.canvas.height = el.video.videoHeight;
+          }
+          state.results = await detect(el.video, false);
+          applyMatches(); render();
+          var now = performance.now();
+          state.fpsEma = state.fpsEma ? state.fpsEma * 0.85 + (1000 / (now - last)) * 0.15 : 1000 / (now - last);
+          last = now;
+          el.fps.textContent = state.fpsEma.toFixed(1) + " 幀/秒";
+          if (now - state.lastPanel > 250) { state.lastPanel = now; renderResults(); }
+        } catch (e) { console.error(e); }
+        busy = false;
+      }
+      requestAnimationFrame(run);
+    };
+    requestAnimationFrame(run);
+  }
+  async function analyzeImage() {
+    if (state.mode !== "image") return;
+    setStatus("分析照片中…", "busy");
+    try {
+      state.results = await detect(el.img, true);
+      applyMatches(); render(); renderResults();
+      setStatus(state.results.length ? "偵測到 " + state.results.length + " 張人臉" : "沒有偵測到人臉", "ready");
+    } catch (e) { console.error(e); setStatus("分析失敗", "error"); toast("分析照片時發生錯誤。"); }
+  }
+  function loadImage(file) {
+    if (!file || !/^image\//.test(file.type)) { toast("請選擇圖片檔。"); return; }
+    stopStream();
+    var url = URL.createObjectURL(file);
+    el.img.onload = function () {
+      URL.revokeObjectURL(url);
+      state.mode = "image"; state.results = []; state.selected = null;
+      el.canvas.width = el.img.naturalWidth; el.canvas.height = el.img.naturalHeight;
+      el.fps.textContent = ""; showMedia("image"); syncButtons(); analyzeImage();
+    };
+    el.img.onerror = function () { URL.revokeObjectURL(url); toast("無法讀取這張圖片。"); };
+    el.img.src = url;
+  }
+
+  /* ---------- registration ---------- */
+  function pickTarget() {
+    if (!state.results.length) return null;
+    var idx = trackSelection();
+    if (idx >= 0) return state.results[idx];
+    return state.results.slice().sort(function (a, b) {
+      return b.detection.box.width * b.detection.box.height - a.detection.box.width * a.detection.box.height;
+    })[0];
+  }
+  function register() {
+    var name = el.name.value.trim();
+    if (!name) { toast("請先輸入姓名。"); el.name.focus(); return; }
+    if (state.mode === "idle") { toast("請先開啟鏡頭或上傳照片。"); return; }
+    var target = pickTarget();
+    if (!target) { toast("畫面中沒有偵測到人臉。"); return; }
+    var list = (state.people[name] || []).concat([Array.from(target.descriptor)]).slice(-MAX_SAMPLES);
+    state.people[name] = list;
+    savePeople(); buildMatcher(); applyMatches(); renderPeople(); renderResults(); render();
+    toast("已為「" + name + "」加入樣本（共 " + list.length + " 張）。");
+  }
+
+  /* ---------- events ---------- */
+  el.btnCam.addEventListener("click", startCamera);
+  el.btnUpload.addEventListener("click", function () { el.file.click(); });
+  el.file.addEventListener("change", function () { if (el.file.files[0]) loadImage(el.file.files[0]); el.file.value = ""; });
+  el.btnStop.addEventListener("click", reset);
+  el.btnFlip.addEventListener("click", function () {
+    state.facing = state.facing === "user" ? "environment" : "user";
+    if (state.mode === "camera") startCamera(); else toast("已切換為" + (state.facing === "user" ? "前" : "後") + "鏡頭，下次開啟鏡頭時生效。");
+  });
+  el.btnReg.addEventListener("click", register);
+  el.name.addEventListener("keydown", function (e) { if (e.key === "Enter") register(); });
+  el.btnClear.addEventListener("click", function () {
+    if (!confirm("確定要刪除所有已註冊的人臉資料嗎？")) return;
+    state.people = {}; savePeople(); buildMatcher(); applyMatches(); renderPeople(); renderResults(); render();
+    toast("已清除全部註冊資料。");
+  });
+  el.thr.addEventListener("input", function () {
+    state.threshold = parseFloat(el.thr.value);
+    el.thrVal.textContent = state.threshold.toFixed(2);
+    buildMatcher(); applyMatches(); renderResults(); render();
+  });
+  el.optLm.addEventListener("change", render);
+  [el.optExpr, el.optAg].forEach(function (o) {
+    o.addEventListener("change", function () { if (state.mode === "image") analyzeImage(); else { renderResults(); render(); } });
+  });
+  el.canvas.addEventListener("click", function (e) {
+    var rect = el.canvas.getBoundingClientRect();
+    var cx = (e.clientX - rect.left) * el.canvas.width / rect.width;
+    var cy = (e.clientY - rect.top) * el.canvas.height / rect.height;
+    if (isMirror()) cx = el.canvas.width - cx;
+    var hit = null;
+    state.results.forEach(function (r) {
+      var b = r.detection.box;
+      if (cx >= b.x && cx <= b.x + b.width && cy >= b.y && cy <= b.y + b.height) hit = r;
+    });
+    state.selected = hit ? faceCenter(hit) : null;
+    if (hit) toast("已選取此人臉，註冊時會使用它。");
+    render();
+  });
+  window.addEventListener("resize", render);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden && state.mode === "camera") reset();
+  });
+
+  /* ---------- init ---------- */
+  async function init() {
+    loadPeople(); renderPeople(); renderResults(); showMedia("idle"); syncButtons();
+    if (typeof faceapi === "undefined") {
+      setStatus("無法載入 face-api.js", "error");
+      toast("無法載入 face-api.js，請確認網路連線後重新整理頁面。"); return;
+    }
+    try {
+      await faceapi.tf.ready();
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL),
+        faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL)
+      ]);
+      state.ready = true;
+      buildMatcher();
+      syncButtons();
+      setStatus("模型已就緒", "ready");
+    } catch (e) {
+      console.error(e);
+      setStatus("模型載入失敗", "error");
+      toast("模型載入失敗，請確認網路連線後重新整理頁面。");
+    }
+  }
+  init();
+})();
+</script>
+</body>
+</html>
